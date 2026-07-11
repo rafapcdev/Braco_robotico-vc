@@ -123,18 +123,21 @@ def angulos_marionete(ombro, pulso, quadril):
     # COTOVELO: Distância da Mão
     # ==========================================
     distancia_2d = math.sqrt((pulso.x - ombro.x)**2 + (pulso.y - ombro.y)**2)
+    ratio_dist = distancia_2d / tronco_y
     
-    # O braço humano (ombro até o pulso) mede cerca de 90% (0.9) do tronco.
-    # Antes estava exigindo 1.2x (impossível alcançar).
-    proporcao_dist = distancia_2d / (tronco_y * 0.9)
+    # Na câmera, a distância da mão pro ombro engana muito.
+    # Vamos considerar:
+    # 0.2x do tronco = Totalmente dobrado
+    # 0.55x do tronco = Totalmente esticado (facilita muito chegar no máximo!)
+    proporcao_dist = (ratio_dist - 0.2) / 0.35
     
-    # Garante que a proporção não passe de 100%
+    # Garante que a proporção não passe de 0.0 a 1.0
     proporcao_dist = max(0.0, min(1.0, proporcao_dist))
     
     # Mapeamento do cotovelo:
-    # Braço 100% esticado (proporcao = 1.0) -> cotovelo reto (90 graus)
-    # Braço encolhido no peito (proporcao = 0.0) -> cotovelo dobrado (180 graus)
-    angulo_cotovelo = 180 - (proporcao_dist * 90)
+    # 1.0 (braço esticado) -> cotovelo reto (90 graus)
+    # 0.0 (braço encolhido no peito) -> cotovelo dobrado (20 graus)
+    angulo_cotovelo = 20 + (proporcao_dist * 70)
     
     return limitar(angulo_ombro), limitar(angulo_cotovelo)
 
