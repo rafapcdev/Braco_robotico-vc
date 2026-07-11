@@ -47,15 +47,12 @@ GARRA_FECHADA_PX = 20
 
 
 # ============================================================
-#  SUAVIZAÇÃO (Filtro EMA - Exponential Moving Average)
+#  SUAVIZAÇÃO INTELIGENTE (Aceleração e Freio Dinâmico)
 # ============================================================
-# O filtro EMA responde rápido a movimentos bruscos e trava liso
-# quando você para de mover, removendo o "lag" da média simples.
-# ALFA determina a suavização: 1.0 = zero suavização, 0.1 = muito suave.
+# Em vez de um filtro fixo, criamos um filtro que se adapta à sua velocidade:
+# - Se você se mover RÁPIDO -> O filtro "acelera" para não ter atraso (lag).
+# - Se você PARAR -> O filtro "freia" forte para remover qualquer tremido.
 
-ALFA_SUAVIZACAO = 0.3
-
-# Guardamos o último valor calculado de cada servo
 ema_valores = {
     'base': None,
     'ombro': None,
@@ -65,46 +62,75 @@ ema_valores = {
 
 def suavizar(chave, novo_valor):
     """
-    Aplica o filtro EMA para o valor atual.
+    Aplica o filtro dinâmico de aceleração e freio.
     """
     if ema_valores[chave] is None:
-        ema_valores[chave] = novo_valor
-    else:
-        ema_valores[chave] = (ALFA_SUAVIZACAO * novo_valor) + ((1.0 - ALFA_SUAVIZACAO) * ema_valores[chave])
+        ema_valores[chave] = float(novo_valor)
+        return int(novo_valor)
     
-    return ema_valores[chave]
+    valor_anterior = ema_valores[chave]
+    
+    # 1. Calcula a "velocidade" (quantos graus mudou desde o último frame)
+    distancia = abs(novo_valor - valor_anterior)
+    
+    # 2. Decide a força do filtro (alfa) baseado na velocidade
+    if distancia < 2.0:
+        # FREIO: Movimento minúsculo = ruído da câmera. Trava o servo (alfa quase zero).
+        alfa = 0.02
+    elif distancia > 15.0:
+        # ACELERADOR: Movimento brusco = intenção real. Segue rápido (alfa alto).
+        alfa = 0.8
+    else:
+        # TRANSIÇÃO: Acelera gradualmente conforme a velocidade aumenta.
+        # Mapeia a distância de 2.0 -> 15.0 para um alfa de 0.02 -> 0.8
+        proporcao = (distancia - 2.0) / 13.0
+        alfa = 0.02 + (proporcao * 0.78)
+        
+    # 3. Aplica a matemática do EMA dinâmico
+    ema_valores[chave] = (alfa * novo_valor) + ((1.0 - alfa) * valor_anterior)
+    
+    return int(ema_valores[chave])
 
 
 # ============================================================
 #  FUNÇÕES DE CÁLCULO DE ÂNGULO
 # ============================================================
 
-def angulo_elevacao(proximal, distal, largura, altura):
+def angulos_marionete(ombro, pulso, quadril):
     """
-    Calcula o ângulo de um segmento do braço DE FRENTE para a câmera.
+    Controla o Ombro e Cotovelo do robô de forma super intuitiva (estilo Marionete).
+    - Altura da mão (Y) controla o OMBRO (levanta/abaixa o braço inteiro).
+    - Distância da mão para o ombro controla o COTOVELO (dobra/estica o braço).
+    """
+    # Régua do corpo (tamanho do tronco para referência visual)
+    tronco_y = abs(quadril.y - ombro.y)
+    if tronco_y < 0.01: tronco_y = 0.5
     
-    ESTRATÉGIA:
-      Como você está de frente, levantar o braço para a frente em direção
-      à câmera não altera muito o eixo X, mas altera a Profundidade (Z).
-      Usamos o Z em vez do X para calcular a elevação!
-
-    MATEMÁTICA:
-      Δy = diferença vertical na tela (em pixels)
-      Δz = diferença de profundidade. O Z do MediaPipe usa a mesma escala
-           do X, então multiplicamos pela largura para virar "pixels".
-           (Invertemos o Z porque queremos que "mais perto da câmera" 
-           seja um movimento positivo para frente).
-
-      θ = atan2(Δy, Δz)
-    """
-    dy = (distal.y - proximal.y) * altura
-    dz = -(distal.z - proximal.z) * largura
-
-    angulo_rad   = math.atan2(dy, dz)            # -π a +π
-    angulo_graus = math.degrees(angulo_rad)      # -180° a +180°
-    angulo_servo = (angulo_graus + 180) / 2      # 0° a 180°
-
-    return limitar(angulo_servo)
+    # ==========================================
+    # OMBRO: Altura da Mão
+    # ==========================================
+    dy_pulso = pulso.y - ombro.y
+    proporcao_y = dy_pulso / tronco_y
+    
+    # Mapeamento linear seguro:
+    # Mão no quadril (proporcao ~ 1.0) -> servo para baixo (140 graus)
+    # Mão no ombro (proporcao ~ 0.0) -> servo para frente (90 graus)
+    # Mão para cima (proporcao ~ -1.0) -> servo para cima (40 graus)
+    angulo_ombro = 90 + (proporcao_y * 50)
+    
+    # ==========================================
+    # COTOVELO: Distância da Mão
+    # ==========================================
+    distancia_2d = math.sqrt((pulso.x - ombro.x)**2 + (pulso.y - ombro.y)**2)
+    # Consideramos 1.2x a altura do tronco como um braço "100% esticado"
+    proporcao_dist = distancia_2d / (tronco_y * 1.2)
+    
+    # Mapeamento do cotovelo:
+    # Braço esticado (proporcao ~ 1.0) -> cotovelo reto (90 graus)
+    # Braço encolhido (proporcao ~ 0.2) -> cotovelo dobrado (160 graus)
+    angulo_cotovelo = 180 - (proporcao_dist * 90)
+    
+    return limitar(angulo_ombro), limitar(angulo_cotovelo)
 
 
 def angulo_base(pulso_x):
@@ -250,10 +276,10 @@ while True:
             pt_ombro    = lms[PL.RIGHT_SHOULDER]
             pt_cotovelo = lms[PL.RIGHT_ELBOW]
             pt_pulso    = lms[PL.RIGHT_WRIST]
-
-            # Calcula os ângulos brutos (usando Z-Depth 3D)
-            ang_ombro_bruto    = angulo_elevacao(pt_ombro,    pt_cotovelo, largura, altura)
-            ang_cotovelo_bruto = angulo_elevacao(pt_cotovelo, pt_pulso,    largura, altura)
+            
+            # Calcula os ângulos brutos usando a matemática de Marionete (rastreia o PULSO)
+            pt_quadril = lms[PL.RIGHT_HIP]
+            ang_ombro_bruto, ang_cotovelo_bruto = angulos_marionete(pt_ombro, pt_pulso, pt_quadril)
 
             # Suaviza para remover tremidos (usando filtro EMA)
             ombro    = int(suavizar('ombro',    ang_ombro_bruto))
