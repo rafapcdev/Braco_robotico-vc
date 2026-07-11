@@ -73,18 +73,16 @@ def suavizar(chave, novo_valor):
     # 1. Calcula a "velocidade" (quantos graus mudou desde o último frame)
     distancia = abs(novo_valor - valor_anterior)
     
-    # 2. Decide a força do filtro (alfa) baseado na velocidade
-    if distancia < 2.0:
-        # FREIO: Movimento minúsculo = ruído da câmera. Trava o servo (alfa quase zero).
-        alfa = 0.02
-    elif distancia > 15.0:
-        # ACELERADOR: Movimento brusco = intenção real. Segue rápido (alfa alto).
-        alfa = 0.8
+    # 2. Filtro agressivo para evitar qualquer tremedeira (focado em precisão)
+    if distancia < 5.0:
+        # FREIO FORTE: Ruídos menores que 5 graus são esmagados.
+        alfa = 0.03
+    elif distancia > 25.0:
+        # ACELERADOR MODERADO: Movimentos largos
+        alfa = 0.4
     else:
-        # TRANSIÇÃO: Acelera gradualmente conforme a velocidade aumenta.
-        # Mapeia a distância de 2.0 -> 15.0 para um alfa de 0.02 -> 0.8
-        proporcao = (distancia - 2.0) / 13.0
-        alfa = 0.02 + (proporcao * 0.78)
+        proporcao = (distancia - 5.0) / 20.0
+        alfa = 0.03 + (proporcao * 0.37)
         
     # 3. Aplica a matemática do EMA dinâmico
     ema_valores[chave] = (alfa * novo_valor) + ((1.0 - alfa) * valor_anterior)
@@ -96,48 +94,42 @@ def suavizar(chave, novo_valor):
 #  FUNÇÕES DE CÁLCULO DE ÂNGULO
 # ============================================================
 
-def angulos_marionete(ombro, pulso, quadril):
+def angulos_marionete(ombro, pulso, regua_ombros):
     """
-    Controla o Ombro e Cotovelo do robô de forma super intuitiva (estilo Marionete).
-    - Altura da mão (Y) controla o OMBRO (levanta/abaixa o braço inteiro).
-    - Distância da mão para o ombro controla o COTOVELO (dobra/estica o braço).
+    Controla o Ombro e Cotovelo do robô.
+    - Altura da mão controla o OMBRO.
+    - Distância da mão controla o COTOVELO.
     """
-    # Régua do corpo (tamanho do tronco para referência visual)
-    tronco_y = abs(quadril.y - ombro.y)
-    if tronco_y < 0.01: tronco_y = 0.5
+    if regua_ombros < 0.01: regua_ombros = 0.5
     
     # ==========================================
     # OMBRO: Altura da Mão
     # ==========================================
     dy_pulso = pulso.y - ombro.y
-    proporcao_y = dy_pulso / tronco_y
+    ratio_y = dy_pulso / regua_ombros
     
-    # Ampliamos o multiplicador de 50 para 90. Assim, você não precisa
-    # abaixar ou levantar tanto a mão para o robô fazer o movimento completo.
-    # proporcao ~ 0.8 (mão solta) -> 90 + 72 = 162 graus (bem para baixo)
-    # proporcao ~ 0.0 (mão pra frente) -> 90 graus
-    # proporcao ~ -0.8 (mão pra cima) -> 90 - 72 = 18 graus (bem para cima)
-    angulo_ombro = 90 + (proporcao_y * 90)
+    # Limita entre -1.0 (mão acima do ombro) e 1.0 (mão na barriga)
+    ratio_y = max(-1.0, min(1.0, ratio_y))
+    
+    # -1.0 (pra cima) -> 40 graus
+    # 0.0 (pra frente) -> 90 graus
+    # 1.0 (pra baixo) -> 140 graus
+    angulo_ombro = 90 + (ratio_y * 50)
     
     # ==========================================
     # COTOVELO: Distância da Mão
     # ==========================================
     distancia_2d = math.sqrt((pulso.x - ombro.x)**2 + (pulso.y - ombro.y)**2)
-    ratio_dist = distancia_2d / tronco_y
+    ratio_dist = distancia_2d / regua_ombros
     
-    # Na câmera, a distância da mão pro ombro engana muito.
-    # Vamos considerar:
-    # 0.2x do tronco = Totalmente dobrado
-    # 0.55x do tronco = Totalmente esticado (facilita muito chegar no máximo!)
-    proporcao_dist = (ratio_dist - 0.2) / 0.35
-    
-    # Garante que a proporção não passe de 0.0 a 1.0
+    # Na câmera, o braço dobrado costuma ser 0.2x a largura dos ombros.
+    # O braço esticado costuma ser maior que os ombros, ex: 1.2x.
+    proporcao_dist = (ratio_dist - 0.2) / 1.0
     proporcao_dist = max(0.0, min(1.0, proporcao_dist))
     
-    # Mapeamento do cotovelo:
-    # 1.0 (braço esticado) -> cotovelo reto (90 graus)
-    # 0.0 (braço encolhido no peito) -> cotovelo dobrado (20 graus)
-    angulo_cotovelo = 20 + (proporcao_dist * 70)
+    # 1.0 (esticado) -> 90 graus
+    # 0.0 (encolhido) -> 30 graus
+    angulo_cotovelo = 30 + (proporcao_dist * 60)
     
     return limitar(angulo_ombro), limitar(angulo_cotovelo)
 
@@ -286,9 +278,12 @@ while True:
             pt_cotovelo = lms[PL.RIGHT_ELBOW]
             pt_pulso    = lms[PL.RIGHT_WRIST]
             
-            # Calcula os ângulos brutos usando a matemática de Marionete (rastreia o PULSO)
-            pt_quadril = lms[PL.RIGHT_HIP]
-            ang_ombro_bruto, ang_cotovelo_bruto = angulos_marionete(pt_ombro, pt_pulso, pt_quadril)
+            # LARGURA DOS OMBROS como régua 
+            # (Muito mais estável que o quadril quando você está sentado/na mesa)
+            largura_ombros = abs(lms[PL.LEFT_SHOULDER].x - lms[PL.RIGHT_SHOULDER].x)
+            
+            # Calcula os ângulos brutos usando a matemática de Marionete
+            ang_ombro_bruto, ang_cotovelo_bruto = angulos_marionete(pt_ombro, pt_pulso, largura_ombros)
 
             # Suaviza para remover tremidos (usando filtro EMA)
             ombro    = int(suavizar('ombro',    ang_ombro_bruto))
