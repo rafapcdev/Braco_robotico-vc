@@ -191,10 +191,13 @@ void setup() {
   Serial.println(PORTA_UDP);
 
   // 3. Inicializa e centraliza todos os servos (posição neutra 90°)
-  servoBase.attach(PINO_BASE);
-  servoOmbro.attach(PINO_OMBRO);
-  servoCotovelo.attach(PINO_COTOVELO);
-  servoGarra.attach(PINO_GARRA);
+  // HACK: Alguns servos (como os SG90 e MG90) não chegam a 180 graus com os 
+  // pulsos padrão da biblioteca (544 a 2400).
+  // Expandir os pulsos PWM para (500 a 2500) força eles a girarem tudo!
+  servoBase.attach(PINO_BASE, 500, 2500);
+  servoOmbro.attach(PINO_OMBRO, 500, 2500);
+  servoCotovelo.attach(PINO_COTOVELO, 500, 2500);
+  servoGarra.attach(PINO_GARRA, 500, 2500);
 
   servoBase.write(90);
   servoOmbro.write(90);
@@ -202,50 +205,44 @@ void setup() {
   servoGarra.write(90);
 
   Serial.println("[INIT] Servos centralizados em 90 graus.");
-  Serial.println("[INIT] Sistema pronto para receber pacotes UDP.\n");
+  Serial.println("[INIT] Sistema pronto p ara receber pacotes UDP.\n");
 }
 
 // ════════════════════════════════════════════════════════════
-//  LOOP PRINCIPAL — Executado continuamente
-//
-//  DESIGN NÃO-BLOQUEANTE:
-//    udp.parsePacket() retorna o tamanho do próximo pacote
-//    disponível no buffer, ou 0 se não houver nenhum.
-//    Isso permite que o loop continue sem travar o MCU,
-//    preservando a capacidade de resposta do sistema.
+//  LOOP PRINCIPAL — Híbrido (USB + UDP)
 // ════════════════════════════════════════════════════════════
 void loop() {
-  // Verifica se há pacote UDP disponível no buffer de recepção
-  int tamanhoPacote = udp.parsePacket();
+  int angBase, angOmbro, angCotovelo, angGarra;
+  bool recebido = false;
 
-  if (tamanhoPacote > 0) {
-    // Lê o conteúdo do pacote para o buffer local
-    int bytesLidos = udp.read(bufferPacote, sizeof(bufferPacote) - 1);
-    bufferPacote[bytesLidos] = '\0'; // garante terminação da string C
-
-    int angBase, angOmbro, angCotovelo, angGarra;
-
-    // Tenta fazer o parse do payload CSV
-    if (parsearPayload(bufferPacote, angBase, angOmbro, angCotovelo,
-                       angGarra)) {
-
-      // Aciona os servos com os ângulos validados e limitados
-      servoBase.write(angBase);
-      servoOmbro.write(angOmbro);
-      servoCotovelo.write(angCotovelo);
-      servoGarra.write(angGarra);
-
-      // Log no Serial Monitor (comente em produção para reduzir overhead)
-      Serial.printf("[OK] Base=%3d | Ombro=%3d | Cotovelo=%3d | Garra=%3d\n",
-                    angBase, angOmbro, angCotovelo, angGarra);
-
-    } else {
-      Serial.print("[WARN] Payload invalido: ");
-      Serial.println(bufferPacote);
+  // 1º OUVIDO: Verifica se chegou algo pelo cabo USB (Prioridade)
+  if (Serial.available() > 0) {
+    String payload = Serial.readStringUntil('\n'); // Lê até a quebra de linha
+    
+    // Aproveita a mesma função de parseamento que você já tinha
+    if (parsearPayload(payload.c_str(), angBase, angOmbro, angCotovelo, angGarra)) {
+      recebido = true;
     }
   }
 
-  // ── Espaço para lógica assíncrona adicional ──────────────
-  // Ex: piscar LED de heartbeat, leitura de sensores locais,
-  // watchdog timer, etc. — sem bloquear a recepção UDP.
+  // 2º OUVIDO: Se não chegou nada no USB, checa a rede Wi-Fi (UDP)
+  if (!recebido) {
+    int tamanhoPacote = udp.parsePacket();
+    if (tamanhoPacote > 0) {
+      int bytesLidos = udp.read(bufferPacote, sizeof(bufferPacote) - 1);
+      bufferPacote[bytesLidos] = '\0';
+      
+      if (parsearPayload(bufferPacote, angBase, angOmbro, angCotovelo, angGarra)) {
+        recebido = true;
+      }
+    }
+  }
+
+  // Se algum dado válido chegou (seja por cabo ou por Wi-Fi), atua os servos
+  if (recebido) {
+    servoBase.write(angBase);
+    servoOmbro.write(angOmbro);
+    servoCotovelo.write(angCotovelo);
+    servoGarra.write(angGarra);
+  }
 }

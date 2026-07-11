@@ -15,3 +15,4 @@ numpy==1.26.4
 
 # Gerenciamento de variáveis de ambiente
 python-dotenv==1.0.1
+pyserial==3.5

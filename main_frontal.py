@@ -20,11 +20,15 @@ Pressione 'q' para encerrar.
 
 import cv2
 import mediapipe as mp
-import math
 import socket
+import math
 import collections
 import os
 from dotenv import load_dotenv
+
+# Importações para Serial (USB)
+import serial
+import serial.tools.list_ports
 
 # Carrega as variáveis do arquivo .env
 load_dotenv()
@@ -76,13 +80,13 @@ def suavizar(chave, novo_valor):
     # 2. Filtro agressivo para evitar qualquer tremedeira (focado em precisão)
     if distancia < 5.0:
         # FREIO FORTE: Ruídos menores que 5 graus são esmagados.
-        alfa = 0.03
+        alfa = 0.02
     elif distancia > 25.0:
-        # ACELERADOR MODERADO: Movimentos largos
-        alfa = 0.4
+        # ACELERADOR SUAVE: Em vez de chicotear, o robô vai "deslizar" até a posição
+        alfa = 0.15
     else:
         proporcao = (distancia - 5.0) / 20.0
-        alfa = 0.03 + (proporcao * 0.37)
+        alfa = 0.02 + (proporcao * 0.13)
         
     # 3. Aplica a matemática do EMA dinâmico
     ema_valores[chave] = (alfa * novo_valor) + ((1.0 - alfa) * valor_anterior)
@@ -94,7 +98,7 @@ def suavizar(chave, novo_valor):
 #  FUNÇÕES DE CÁLCULO DE ÂNGULO
 # ============================================================
 
-def angulos_marionete(ombro, pulso, regua_ombros):
+def angulos_marionete(ombro, pulso, regua_ombros, aspect_ratio=1.0):
     """
     Controla o Ombro e Cotovelo do robô.
     - Altura da mão controla o OMBRO.
@@ -111,79 +115,88 @@ def angulos_marionete(ombro, pulso, regua_ombros):
     # Limita entre -1.0 (mão acima do ombro) e 1.0 (mão na barriga)
     ratio_y = max(-1.0, min(1.0, ratio_y))
     
-    # -1.0 (pra cima) -> 40 graus
+    # -1.0 (pra cima) -> 0 graus
     # 0.0 (pra frente) -> 90 graus
-    # 1.0 (pra baixo) -> 140 graus
-    angulo_ombro = 90 + (ratio_y * 50)
+    # 1.0 (pra baixo) -> 180 graus
+    angulo_ombro = 90 + (ratio_y * 90)
     
     # ==========================================
     # COTOVELO: Distância da Mão
     # ==========================================
-    distancia_2d = math.sqrt((pulso.x - ombro.x)**2 + (pulso.y - ombro.y)**2)
+    # O Aspect Ratio corrige a distorção da tela 16:9 no cálculo trigonométrico
+    dist_x = (pulso.x - ombro.x) * aspect_ratio
+    dist_y = pulso.y - ombro.y
+    distancia_2d = math.sqrt(dist_x**2 + dist_y**2)
     ratio_dist = distancia_2d / regua_ombros
     
-    # Na câmera, o braço dobrado costuma ser 0.2x a largura dos ombros.
-    # O braço esticado costuma ser maior que os ombros, ex: 1.2x.
-    proporcao_dist = (ratio_dist - 0.2) / 1.0
+    # LOG DO USER: Dobrado = ~0.15 | Esticado = ~2.70
+    # Vamos criar uma escala suave de 0.2 até 2.2
+    proporcao_dist = (ratio_dist - 0.2) / 2.0
     proporcao_dist = max(0.0, min(1.0, proporcao_dist))
     
-    # 1.0 (esticado) -> 90 graus
-    # 0.0 (encolhido) -> 30 graus
-    angulo_cotovelo = 30 + (proporcao_dist * 60)
+    # 1.0 (esticado) -> 180 graus (Força máxima do motor para esticar)
+    # 0.0 (encolhido) -> 40 graus
+    angulo_cotovelo = 40 + (proporcao_dist * 140)
     
-    return limitar(angulo_ombro), limitar(angulo_cotovelo)
+    # LIMITADOR DINÂMICO DE COLISÃO (Hardware do Usuário)
+    # Se o ombro descer para 60 graus ou menos, a estrutura física do acrílico
+    # trava o cotovelo em 120 graus. Isso impede que o motor zumba tentando forçar passagem.
+    if angulo_ombro <= 60:
+        angulo_cotovelo = min(angulo_cotovelo, 120)
+    
+    return limitar(angulo_ombro), limitar(angulo_cotovelo), ratio_y, ratio_dist
 
 
 def angulo_base(pulso_x):
     """
     Controla a BASE (rotação horizontal) usando a posição X da mão na tela.
-
-    ESTRATÉGIA:
-      Em vez de usar a torção do pulso (que falhava muito devido ao 3D),
-      agora usamos a posição da sua mão na tela (Esquerda ↔ Direita).
-      pulso_x vai de 0.0 (esquerda) a 1.0 (direita).
+    Inclui uma Deadzone central para maior conforto ergonômico.
     """
+    # Define a área útil no centro da tela
+    # Aumentamos um pouco a área (de 0.3-0.7 para 0.2-0.8) para reduzir a sensibilidade
+    # Assim ele não vira tão rápido com qualquer movimento.
+    LIMITE_ESQ = 0.2
+    LIMITE_DIR = 0.8
+    
+    x_ajustado = (pulso_x - LIMITE_ESQ) / (LIMITE_DIR - LIMITE_ESQ)
+    x_ajustado = max(0.0, min(1.0, x_ajustado))
+    
     # Mapeia diretamente para 0° a 180° (invertido para casar com a tela)
-    angulo = 180 - (pulso_x * 180)
+    angulo = 180 - (x_ajustado * 180)
     
     return limitar(angulo)
 
 
-def angulo_garra(lm4, lm8, largura, altura):
+def angulo_garra(lms_mao):
     """
-    Calcula a abertura da garra pela distância entre polegar e indicador.
-
-    ESTRATÉGIA:
-      Quanto mais aberta a mão → maior distância → garra aberta (180°)
-      Quanto mais fechada     → menor distância → garra fechada (0°)
-
-    MATEMÁTICA:
-      Distância Euclidiana (Teorema de Pitágoras):
-        d = √[(x8−x4)² + (y8−y4)²]
-
-      Mapeamento linear de distância para ângulo:
-        proporção = (d − FECHADA_PX) / (ABERTA_PX − FECHADA_PX)
-        ângulo    = proporção × 180°
-
-    Parâmetros:
-      lm4, lm8: landmarks do MediaPipe (polegar e indicador)
-      largura, altura: tamanho do frame em pixels (para desnormalizar)
+    Calcula a abertura da garra com proporção anatômica imune à distância (z-depth).
     """
-    # Converte coordenadas normalizadas [0,1] para pixels reais
-    x4 = lm4.x * largura
-    y4 = lm4.y * altura
-    x8 = lm8.x * largura
-    y8 = lm8.y * altura
-
-    distancia = math.sqrt((x8 - x4) ** 2 + (y8 - y4) ** 2)
-
-    proporcao = (distancia - GARRA_FECHADA_PX) / (GARRA_ABERTA_PX - GARRA_FECHADA_PX)
+    pulso = lms_mao[0]
+    base_dedo_medio = lms_mao[9]
+    polegar = lms_mao[4]
+    indicador = lms_mao[8]
     
-    # O usuário relatou que a garra estava fechando ao abrir a mão.
-    # Invertemos a lógica: 180 graus quando aberta (0) ou fechada (180).
-    angulo = 180 - (proporcao * 180)
-
-    return limitar(angulo)
+    # Tamanho da palma da mão (nossa "régua")
+    tamanho_palma = math.sqrt((base_dedo_medio.x - pulso.x)**2 + (base_dedo_medio.y - pulso.y)**2)
+    if tamanho_palma < 0.001: tamanho_palma = 0.1
+    
+    # Distância entre os dedos
+    abertura_dedos = math.sqrt((indicador.x - polegar.x)**2 + (indicador.y - polegar.y)**2)
+    
+    # Razão geométrica
+    razao = abertura_dedos / tamanho_palma
+    
+    # LOG DO USER: Fechada = ~0.05 | Aberta = ~2.34
+    # Vamos criar uma escala de 0.2 a 1.5
+    proporcao = (razao - 0.2) / 1.3
+    proporcao = max(0.0, min(1.0, proporcao))
+    
+    # CALIBRAÇÃO MANUAL DO USER (Após destravar o PWM no Firmware):
+    # 0.0 (fechada) -> 120 graus
+    # 1.0 (aberta)  -> 0 graus
+    angulo = 120 - (proporcao * 120)
+    
+    return limitar(angulo), razao
 
 
 def limitar(angulo):
@@ -209,13 +222,34 @@ PL = mp_pose.PoseLandmark   # atalho para os índices dos landmarks
 
 
 # ============================================================
-#  PREPARAÇÃO DA REDE UDP
+#  PREPARAÇÃO DA COMUNICAÇÃO (HÍBRIDA: USB -> UDP)
 # ============================================================
-# UDP = protocolo de rede sem confirmação de entrega.
-# Escolhemos UDP porque é muito mais rápido que TCP para
-# envios contínuos — pacotes perdidos não travam o sistema.
 
-udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+usando_usb = False
+porta_serial = None
+udp = None
+
+print("[SISTEMA] Procurando NodeMCU conectado via cabo USB...")
+
+# Pega todas as portas seriais disponíveis no PC
+portas_disponiveis = [p.device for p in serial.tools.list_ports.comports()]
+
+for porta in portas_disponiveis:
+    # Tenta conectar apenas em portas que parecem ser o NodeMCU
+    if "USB" in porta or "ACM" in porta or "COM" in porta:
+        try:
+            # timeout=0.1 garante que o código não trave se a porta estiver ocupada
+            porta_serial = serial.Serial(porta, 115200, timeout=0.1)
+            usando_usb = True
+            print(f"[REDE] SUCESSO! Conectado via USB na porta: {porta}")
+            break
+        except Exception:
+            continue
+
+if not usando_usb:
+    print("[REDE] Nenhum cabo USB detectado. Ligando fallback para UDP (Wi-Fi)...")
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    print(f"[REDE] Enviando para {ESP_IP}:{ESP_PORT}")
 
 
 # ============================================================
@@ -261,8 +295,16 @@ while True:
     resultado_pose  = pose.process(rgb)
     resultado_hands = hands.process(rgb)
 
-    # Valores padrão: todos os servos no centro (90°)
-    base = ombro = cotovelo = garra = 90
+    # Inicializa variáveis caso a detecção falhe no primeiro frame
+    if 'base' not in locals():
+        base = ombro = cotovelo = garra = 90
+
+    # ==========================================================
+    # LÓGICA DO DEBUG (Variáveis visíveis em todo o loop)
+    # ==========================================================
+    debug_ratio_y = 0.0
+    debug_ratio_dist = 0.0
+    debug_razao_garra = 0.0
 
     # --- Calcula Ombro e Cotovelo (usando landmarks do corpo) ---
     if resultado_pose.pose_landmarks:
@@ -281,9 +323,10 @@ while True:
             # LARGURA DOS OMBROS como régua 
             # (Muito mais estável que o quadril quando você está sentado/na mesa)
             largura_ombros = abs(lms[PL.LEFT_SHOULDER].x - lms[PL.RIGHT_SHOULDER].x)
+            aspect_ratio = largura / altura
             
-            # Calcula os ângulos brutos usando a matemática de Marionete
-            ang_ombro_bruto, ang_cotovelo_bruto = angulos_marionete(pt_ombro, pt_pulso, largura_ombros)
+            # Calcula os ângulos brutos usando a matemática de Marionete + DEBUG
+            ang_ombro_bruto, ang_cotovelo_bruto, debug_ratio_y, debug_ratio_dist = angulos_marionete(pt_ombro, pt_pulso, largura_ombros, aspect_ratio)
 
             # Suaviza para remover tremidos (usando filtro EMA)
             ombro    = int(suavizar('ombro',    ang_ombro_bruto))
@@ -305,23 +348,41 @@ while True:
             ang_base_bruto = angulo_base(lms_mao[0].x)
             base = int(suavizar('base', ang_base_bruto))
 
-            # GARRA: distância polegar (L4) ↔ indicador (L8)
-            ang_garra_bruto = angulo_garra(lms_mao[4], lms_mao[8], largura, altura)
+            # GARRA: Proporção geométrica usando a mão como régua + DEBUG
+            ang_garra_bruto, debug_razao_garra = angulo_garra(lms_mao)
             garra = int(suavizar('garra', ang_garra_bruto))
 
             # Desenha a mão no frame
             mp_drawing.draw_landmarks(frame, resultado_hands.multi_hand_landmarks[0], mp_hands.HAND_CONNECTIONS)
 
-    # --- Envia os ângulos para o ESP8266 via UDP ---
+    # --- Envia os ângulos (Prioridade USB, Fallback UDP) ---
     # Formato: "base,ombro,cotovelo,garra\n"
     mensagem = f"{base},{ombro},{cotovelo},{garra}\n"
-    udp.sendto(mensagem.encode(), (ESP_IP, ESP_PORT))
+    
+    if usando_usb:
+        try:
+            porta_serial.write(mensagem.encode('utf-8'))
+        except Exception as e:
+            print(f"[ERRO] Falha ao enviar via USB: {e}")
+    else:
+        udp.sendto(mensagem.encode('utf-8'), (ESP_IP, ESP_PORT))
+
+    # --- Print no Terminal para DEBUG ---
+    print(f"DEBUG -> Y: {debug_ratio_y:.2f} | Dist: {debug_ratio_dist:.2f} | Garra: {debug_razao_garra:.2f} || ENVIADO: Cot={cotovelo} Gar={garra}")
 
     # --- Exibe os valores na tela (HUD de depuração) ---
+    # Adicionamos um indicador na tela para saber qual rede está ativa
+    modo_conexao = "USB (Cabo)" if usando_usb else "UDP (Wi-Fi)"
+    cv2.putText(frame, f"Link: {modo_conexao}", (10, 150), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
     cv2.putText(frame, f"Base     : {base:>3} graus", (10, 30),  cv2.FONT_HERSHEY_SIMPLEX, 0.7, (50, 220, 130), 2)
     cv2.putText(frame, f"Ombro    : {ombro:>3} graus", (10, 60),  cv2.FONT_HERSHEY_SIMPLEX, 0.7, (50, 220, 130), 2)
     cv2.putText(frame, f"Cotovelo : {cotovelo:>3} graus", (10, 90),  cv2.FONT_HERSHEY_SIMPLEX, 0.7, (50, 220, 130), 2)
     cv2.putText(frame, f"Garra    : {garra:>3} graus", (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (50, 220, 130), 2)
+    
+    # DEBUG ADICIONAL (Métricas cruas na tela)
+    cv2.putText(frame, f"Ratio Y    : {debug_ratio_y:.2f}", (10, 190), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+    cv2.putText(frame, f"Ratio Dist : {debug_ratio_dist:.2f}", (10, 210), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+    cv2.putText(frame, f"Razao Garra: {debug_razao_garra:.2f}", (10, 230), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
 
     cv2.imshow("Braco Robotico", frame)
 
