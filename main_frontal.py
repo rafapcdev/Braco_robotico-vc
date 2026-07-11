@@ -112,22 +112,28 @@ def angulos_marionete(ombro, pulso, quadril):
     dy_pulso = pulso.y - ombro.y
     proporcao_y = dy_pulso / tronco_y
     
-    # Mapeamento linear seguro:
-    # Mão no quadril (proporcao ~ 1.0) -> servo para baixo (140 graus)
-    # Mão no ombro (proporcao ~ 0.0) -> servo para frente (90 graus)
-    # Mão para cima (proporcao ~ -1.0) -> servo para cima (40 graus)
-    angulo_ombro = 90 + (proporcao_y * 50)
+    # Ampliamos o multiplicador de 50 para 90. Assim, você não precisa
+    # abaixar ou levantar tanto a mão para o robô fazer o movimento completo.
+    # proporcao ~ 0.8 (mão solta) -> 90 + 72 = 162 graus (bem para baixo)
+    # proporcao ~ 0.0 (mão pra frente) -> 90 graus
+    # proporcao ~ -0.8 (mão pra cima) -> 90 - 72 = 18 graus (bem para cima)
+    angulo_ombro = 90 + (proporcao_y * 90)
     
     # ==========================================
     # COTOVELO: Distância da Mão
     # ==========================================
     distancia_2d = math.sqrt((pulso.x - ombro.x)**2 + (pulso.y - ombro.y)**2)
-    # Consideramos 1.2x a altura do tronco como um braço "100% esticado"
-    proporcao_dist = distancia_2d / (tronco_y * 1.2)
+    
+    # O braço humano (ombro até o pulso) mede cerca de 90% (0.9) do tronco.
+    # Antes estava exigindo 1.2x (impossível alcançar).
+    proporcao_dist = distancia_2d / (tronco_y * 0.9)
+    
+    # Garante que a proporção não passe de 100%
+    proporcao_dist = max(0.0, min(1.0, proporcao_dist))
     
     # Mapeamento do cotovelo:
-    # Braço esticado (proporcao ~ 1.0) -> cotovelo reto (90 graus)
-    # Braço encolhido (proporcao ~ 0.2) -> cotovelo dobrado (160 graus)
+    # Braço 100% esticado (proporcao = 1.0) -> cotovelo reto (90 graus)
+    # Braço encolhido no peito (proporcao = 0.0) -> cotovelo dobrado (180 graus)
     angulo_cotovelo = 180 - (proporcao_dist * 90)
     
     return limitar(angulo_ombro), limitar(angulo_cotovelo)
