@@ -2,6 +2,7 @@
 
 > Projeto educacional para incubadora de robótica.
 > Controle em tempo real de um braço de acrílico com 4 graus de liberdade usando **MediaPipe + UDP + ESP8266**.
+> Possui dois modos de controle: **Visão Lateral** (`main.py`) e **Visão Frontal - Modo Marionete** (`main_frontal.py`), com filtros inteligentes otimizados para precisão extrema (ideal para manipular objetos).
 
 ---
 
@@ -285,74 +286,45 @@ flowchart TD
 
 ---
 
-## 🧮 Matemática dos Ângulos
+## 🧮 Matemática dos Ângulos (Visão Frontal)
 
-### Ombro e Cotovelo — `angulo_elevacao(proximal, distal)`
+O arquivo `main_frontal.py` utiliza a lógica **Estilo Marionete** para contornar as limitações e ruídos da profundidade 3D em webcams comuns, garantindo estabilidade máxima.
 
-Calcula o ângulo de um segmento do braço em **vista de perfil** usando `atan2`.
+### Ombro e Cotovelo — `angulos_marionete(ombro, pulso, regua_ombros)`
 
-```
-Δx = distal.x − proximal.x
-Δy = distal.y − proximal.y
+Ignoramos a profundidade (Z) e o cotovelo humano, mapeando apenas a **posição 2D da MÃO (Pulso)** em relação ao ombro:
 
-θ = atan2(Δy, Δx)          →  [-π, +π] radianos
-θ° = degrees(θ)             →  [-180°, +180°]
-ângulo_servo = (θ° + 180) / 2  →  [0°, 180°]
-```
-
-> `atan2(y, x)` é preferível a `atan(y/x)` porque preserva o quadrante e não divide por zero quando `Δx = 0`.
-
----
-
-### Base (rotação horizontal) — `angulo_base(lm5, lm17)`
-
-Captura a **torção do pulso** usando os landmarks `L5` (base do indicador) e `L17` (base do mínimo).
-
-```
-Δy = L5.y − L17.y    (diferença vertical na imagem)
-Δz = L5.z − L17.z    (diferença de profundidade estimada pelo MediaPipe)
-
-θ = atan2(Δy, Δz)             →  [-π, +π] radianos
-ângulo_servo = (θ° + 180) / 2  →  [0°, 180°]
-```
-
-> Palma plana → `L5.z ≈ L17.z` → ângulo neutro (~90°).
-> Ao torcer o pulso → `Δz` cresce → base gira proporcionalmente.
+1. **Escala Segura:** Usamos a **distância entre os ombros** (largura) do usuário como régua geométrica, pois o quadril e as pernas geralmente ficam escondidos sob a mesa.
+2. **Ombro do Robô (Altura da Mão):** A diferença Y entre o pulso e o ombro controla o braço inteiro.
+   - Mão para cima = Robô levanta o braço.
+   - Mão para baixo = Robô abaixa o braço.
+3. **Cotovelo do Robô (Distância da Mão):** A distância em pixels (Pitágoras) entre o pulso e o ombro controla a dobra.
+   - Mão longe do ombro (esticada) = Cotovelo reto.
+   - Mão perto do ombro/peito (encolhida) = Cotovelo dobrado.
 
 ---
 
-### Garra — `angulo_garra(lm4, lm8, largura, altura)`
+### Base (rotação horizontal) — Eixo X da Mão
+
+Em vez de torcer o pulso (o que era instável), a base do robô acompanha a posição lateral da sua mão na tela:
+- Mão na esquerda da tela = Base gira para a esquerda.
+- Mão na direita da tela = Base gira para a direita.
+
+---
+
+### Garra — Distância Euclidiana dos Dedos
 
 Mapeia a distância entre **polegar (L4)** e **indicador (L8)** ao ângulo de abertura.
-
-```
-# Desnormalização de [0,1] para pixels
-x4, y4 = L4.x × W,  L4.y × H
-x8, y8 = L8.x × W,  L8.y × H
-
-d = √[(x8−x4)² + (y8−y4)²]   ← Teorema de Pitágoras
-
-proporção = (d − FECHADA_PX) / (ABERTA_PX − FECHADA_PX)
-ângulo    = clamp(proporção × 180°,  0°,  180°)
-```
-
-> Calibre `GARRA_ABERTA_PX` e `GARRA_FECHADA_PX` em `main.py`
-> medindo a distância real no HUD da sua webcam.
+Calibre `GARRA_ABERTA_PX` e `GARRA_FECHADA_PX` diretamente no código medindo a distância em pixels na sua câmera.
 
 ---
 
-### Suavização — `suavizar(historico, novo_valor)`
+### Suavização Inteligente — Filtro EMA Dinâmico
 
-Filtro de **média móvel** com buffer circular (`collections.deque`).
-
-```
-historico = deque(maxlen=5)    ← últimos 5 frames
-historico.append(novo_valor)
-retorna → sum(historico) / len(historico)
-```
-
-O `deque` descarta automaticamente o valor mais antigo ao inserir um novo.
-Resultado: movimentos suaves nos servos, sem tremidos (*jitter*).
+Substituímos a Média Móvel Simples por um **Filtro Exponencial (EMA) com Acelerador e Freio**.
+Ele calcula em tempo real a velocidade do movimento da sua mão:
+- **Ruídos e Tremores (< 5 graus):** O filtro aciona um **Freio Forte** (Alfa minúsculo), esmagando o ruído. O robô fica petrificado no ar, perfeito para alinhar a garra e pegar objetos na mesa.
+- **Movimento Intencional (> 25 graus):** O filtro aciona o **Acelerador**, soltando o braço para acompanhar a sua mão instantaneamente, sem o clássico "lag" da média móvel.
 
 ---
 
