@@ -1,0 +1,17 @@
+# ==============================================================
+#  Dependências — Host de Visão | Braço Robótico 4DOF
+# ==============================================================
+#  Instale com:  pip install -r requirements.txt
+#  Testado em:   Python 3.10+
+
+# Captura, processamento e exibição de vídeo em tempo real
+opencv-python==4.10.0.84
+
+# Detecção de landmarks corporais (Pose) e de mão (Hands)
+mediapipe==0.10.14
+
+# Álgebra linear (dependência indireta do mediapipe, declarada explicitamente)
+numpy==1.26.4
+
+# Gerenciamento de variáveis de ambiente
+python-dotenv==1.0.1
