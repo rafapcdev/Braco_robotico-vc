@@ -58,10 +58,10 @@ GARRA_FECHADA_PX = 20
 # - Se você PARAR -> O filtro "freia" forte para remover qualquer tremido.
 
 ema_valores = {
-    'base': None,
-    'ombro': None,
-    'cotovelo': None,
-    'garra': None
+    'base': 90.0,
+    'ombro': 90.0,
+    'cotovelo': 90.0,
+    'garra': 90.0
 }
 
 def suavizar(chave, novo_valor):
@@ -233,18 +233,19 @@ print("[SISTEMA] Procurando NodeMCU conectado via cabo USB...")
 
 # Pega todas as portas seriais disponíveis no PC
 portas_disponiveis = [p.device for p in serial.tools.list_ports.comports()]
+portas_disponiveis = list(serial.tools.list_ports.comports())
 
 for porta in portas_disponiveis:
     # Tenta conectar apenas em portas que parecem ser o NodeMCU
-    if "USB" in porta or "ACM" in porta or "COM" in porta:
+    if "USB" in porta.device or "ACM" in porta.device or "COM" in porta.device:
         try:
             # timeout=0.1 garante que o código não trave se a porta estiver ocupada
-            porta_serial = serial.Serial(porta, 115200, timeout=0.1)
+            porta_serial = serial.Serial(porta.device, 115200, timeout=1)
             usando_usb = True
-            print(f"[REDE] SUCESSO! Conectado via USB na porta: {porta}")
+            print(f"[REDE] Sucesso! Usando cabo USB na porta: {porta.device}")
             break
-        except Exception:
-            continue
+        except Exception as e:
+            print(f"[AVISO] Porta {porta.device} encontrada, mas esta bloqueada: {e}")
 
 if not usando_usb:
     print("[REDE] Nenhum cabo USB detectado. Ligando fallback para UDP (Wi-Fi)...")
@@ -340,10 +341,9 @@ while True:
         lms_mao = resultado_hands.multi_hand_landmarks[0].landmark
 
         # FILTRO DE PRIMEIRO PLANO DA MÃO: calcula o tamanho aparente da mão
-        # Distância entre o pulso (0) e a base do dedo médio (9)
-        tamanho_mao = math.sqrt((lms_mao[0].x - lms_mao[9].x)**2 + (lms_mao[0].y - lms_mao[9].y)**2)
-        
-        if tamanho_mao > 0.03:  # Se a mão for grande o suficiente na tela
+        # Removido o filtro de tamanho da mão para evitar que a garra congele 
+        # quando você fecha os dedos e a mão parece menor na câmera.
+        if True:
             # BASE: mapeada para a posição X da mão (esquerda/direita na tela)
             ang_base_bruto = angulo_base(lms_mao[0].x)
             base = int(suavizar('base', ang_base_bruto))
@@ -390,8 +390,17 @@ while True:
         break
 
 # --- Encerra tudo de forma organizada ---
+print("[SISTEMA] Retornando robo para a posicao inicial (90 graus)...")
+mensagem_final = "90,90,90,90\n"
+if usando_usb:
+    try: porta_serial.write(mensagem_final.encode('utf-8'))
+    except: pass
+else:
+    try: udp.sendto(mensagem_final.encode('utf-8'), (ESP_IP, ESP_PORT))
+    except: pass
+
 webcam.release()
-udp.close()
+if not usando_usb and udp: udp.close()
 pose.close()
 hands.close()
 cv2.destroyAllWindows()
