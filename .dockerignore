@@ -1,0 +1,33 @@
+# ============================================================
+#  .dockerignore — Braço Robótico
+#  Arquivos ignorados ao copiar para o container Docker
+# ============================================================
+
+# Ambiente virtual Python (não precisamos, o Docker instala as deps)
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Git
+.git/
+.gitignore
+
+# Variáveis de ambiente reais (segurança!)
+.env
+
+# IDEs e editores
+.vscode/
+.idea/
+*.swp
+
+# Logs
+*.log
+
+# Firmware (não precisa rodar no container)
+firmware/
+
+# Documentação (opcional manter ou remover)
+# README.md
+# explicacao.md

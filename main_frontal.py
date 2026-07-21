@@ -18,20 +18,30 @@ Como rodar:
 Pressione 'q' para encerrar.
 """
 
+import sys
 import cv2
 import mediapipe as mp
 import socket
 import math
 import collections
 import os
+import time
 from dotenv import load_dotenv
 
 # Importações para Serial (USB)
 import serial
 import serial.tools.list_ports
 
+# ── Detecta se está rodando como .exe (PyInstaller) ou como script ──
+# Quando empacotado como .exe, sys.frozen é True e o .env fica na
+# mesma pasta do executável (sys.executable), não no diretório de trabalho.
+if getattr(sys, 'frozen', False):
+    BASE_DIR = os.path.dirname(sys.executable)
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 # Carrega as variáveis do arquivo .env
-load_dotenv()
+load_dotenv(os.path.join(BASE_DIR, '.env'))
 
 # ============================================================
 #  CONFIGURAÇÕES — edite aqui antes de rodar
@@ -239,10 +249,25 @@ for porta in portas_disponiveis:
     # Tenta conectar apenas em portas que parecem ser o NodeMCU
     if "USB" in porta.device or "ACM" in porta.device or "COM" in porta.device:
         try:
-            # timeout=0.1 garante que o código não trave se a porta estiver ocupada
-            porta_serial = serial.Serial(porta.device, 115200, timeout=1)
-            usando_usb = True
+            # timeout=1 garante que o código não trave se a porta estiver ocupada
+            # IMPORTANTE: dsrdtr=False e rtscts=False evitam que o Python
+            # envie um sinal DTR/RTS que faz o NodeMCU reiniciar ao conectar!
+            porta_serial = serial.Serial(
+                porta.device,
+                baudrate=115200,
+                timeout=1,
+                dsrdtr=False,   # <-- CRÍTICO: evita reset pelo sinal DTR
+                rtscts=False    # <-- CRÍTICO: evita reset pelo sinal RTS
+            )
+            # Garante que DTR e RTS estão desligados manualmente
+            porta_serial.dtr = False
+            porta_serial.rts = False
+            
             print(f"[REDE] Sucesso! Usando cabo USB na porta: {porta.device}")
+            print("[REDE] Aguardando 2s para o NodeMCU estabilizar...")
+            time.sleep(2)  # Dá tempo para o ESP8266 terminar o boot sem resetar
+            porta_serial.reset_input_buffer()  # Limpa lixo do buffer de boot
+            usando_usb = True
             break
         except Exception as e:
             print(f"[AVISO] Porta {porta.device} encontrada, mas esta bloqueada: {e}")

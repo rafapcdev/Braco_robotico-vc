@@ -1,0 +1,55 @@
+version: "3.9"
+
+# ============================================================
+#  docker-compose.yml — Braço Robótico 4DOF
+# ============================================================
+#
+#  COMO USAR:
+#    1. Copie .env.example para .env e preencha o ESP_IP
+#    2. Rode:  docker compose up --build
+#
+#  Para parar: Ctrl+C ou  docker compose down
+# ============================================================
+
+services:
+  braco-robotico:
+    build: .
+    image: braco-robotico:latest
+    container_name: braco_robotico
+
+    # ── Variáveis de ambiente (carrega do arquivo .env) ──
+    env_file:
+      - .env
+
+    # ── Acesso ao display gráfico do host (para cv2.imshow funcionar) ──
+    environment:
+      - DISPLAY=${DISPLAY}
+      - QT_X11_NO_MITSHM=1
+
+    # ── Volumes ──
+    volumes:
+      # Compartilha o socket do X11 para exibir a janela da câmera
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      # (Opcional) Monta o código localmente para desenvolvimento sem rebuild
+      # - .:/app
+
+    # ── Dispositivos de hardware ──
+    devices:
+      # Webcam (adicione mais se precisar: /dev/video1, /dev/video2...)
+      - /dev/video0:/dev/video0
+      # Porta Serial USB do NodeMCU/Arduino
+      # Se for diferente, verifique com: ls /dev/ttyUSB* ou ls /dev/ttyACM*
+      - /dev/ttyUSB0:/dev/ttyUSB0
+
+    # ── Modo de rede (necessário para envio UDP ao ESP8266 na rede local) ──
+    network_mode: host
+
+    # ── Acesso privilegiado (necessário para porta serial e câmera) ──
+    privileged: true
+
+    # ── Reinicia apenas em caso de erro (não fica em loop se fechar com 'q') ──
+    restart: "no"
+
+    # ── Mantém stdin/tty abertos (para ver os logs em tempo real) ──
+    stdin_open: true
+    tty: true

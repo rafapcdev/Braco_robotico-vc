@@ -2,7 +2,8 @@
 #  Dependências — Host de Visão | Braço Robótico 4DOF
 # ==============================================================
 #  Instale com:  pip install -r requirements.txt
-#  Testado em:   Python 3.10+
+#  Compatível:   Windows, Linux e macOS
+#  Python:       3.10 ou 3.11  ← NÃO use 3.12+, o mediapipe não suporta!
 
 # Captura, processamento e exibição de vídeo em tempo real
 opencv-python==4.10.0.84
