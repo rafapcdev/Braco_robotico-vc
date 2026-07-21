@@ -61,13 +61,9 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
 
-    # NOTA: nao excluir urllib, email, http, xml — sao usados internamente
-    # pelo Python runtime e pelo pathlib (causam crash se excluidos)
-    excludes=[
-        'tkinter',
-        'unittest',
-        'pytest',
-    ],
+    # Sem exclusoes — mediapipe usa matplotlib/pyparsing/unittest internamente
+    # Excluir qualquer modulo causa crashes em cascata
+    excludes=[],
 
     noarchive=False,
     optimize=0,
