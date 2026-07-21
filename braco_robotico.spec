@@ -61,16 +61,11 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
 
-    # Exclui módulos desnecessários para reduzir tamanho
+    # NOTA: nao excluir urllib, email, http, xml — sao usados internamente
+    # pelo Python runtime e pelo pathlib (causam crash se excluidos)
     excludes=[
         'tkinter',
         'unittest',
-        'email',
-        'http',
-        'urllib',
-        'xml',
-        'pydoc',
-        'doctest',
         'pytest',
     ],
 
