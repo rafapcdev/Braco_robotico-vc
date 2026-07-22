@@ -24,3 +24,9 @@ dist/
 PENDRIVE/pacotes_python/
 # IP da rede local — não expor no repositório
 PENDRIVE/.env
+
+# ── Instalador (binário gerado pelo criar_instalador.bat) ──
+# O .nsi (código-fonte) é versionado; o .exe gerado não
+installer/*_Setup.exe
+# O .ico compilado também não (gerado pelo converter_icone.py)
+installer/icon.ico

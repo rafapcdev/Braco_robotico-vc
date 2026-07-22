@@ -88,6 +88,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     # icon='icon.ico',        # Descomente e adicione um ícone .ico se quiser
+    icon='installer/icon.ico',  # Ícone do executável (gerado por installer/converter_icone.py)
 )
 
 coll = COLLECT(
