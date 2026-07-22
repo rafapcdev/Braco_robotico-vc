@@ -135,7 +135,11 @@ Section "Braco Robotico (obrigatorio)" SecMain
     SetOutPath "$INSTDIR"
 
     ; ── Copia todos os arquivos do programa ──────────────────
-    File /r "..\dist\BracoRobotico\*.*"
+    ; DIST_DIR e passado pelo criar_instalador.bat via /DDIST_DIR=
+    !ifndef DIST_DIR
+        !define DIST_DIR "..\dist\BracoRobotico"
+    !endif
+    File /r "${DIST_DIR}\*.*"
 
     ; ── Copia o ícone e o script de reconfiguração ───────────
     File "${APP_ICON}"
