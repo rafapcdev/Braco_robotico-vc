@@ -1,0 +1,21 @@
+# ==============================================================
+#  Dependencias - Host de Visao | Braco Robotico 4DOF
+# ==============================================================
+#  Instale com:  pip install -r requirements.txt
+#  Compativel:   Windows, Linux e macOS
+#  Python:       3.10 ou 3.11  (NAO use 3.12+, mediapipe nao suporta!)
+
+# Captura, processamento e exibicao de video em tempo real
+opencv-python==4.10.0.84
+
+# Deteccao de landmarks corporais (Pose) e de mao (Hands)
+mediapipe==0.10.14
+
+# Algebra linear (dependencia indireta do mediapipe)
+numpy==1.26.4
+
+# Gerenciamento de variaveis de ambiente
+python-dotenv==1.0.1
+
+# Comunicacao Serial USB com o NodeMCU/Arduino
+pyserial==3.5

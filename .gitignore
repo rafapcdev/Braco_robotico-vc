@@ -18,3 +18,9 @@ __pycache__/
 build/
 dist/
 *.spec.bak
+
+# ── PENDRIVE (binários pesados e dados locais) ────────
+# Os .whl podem chegar a 60MB cada — não versionar binários
+PENDRIVE/pacotes_python/
+# IP da rede local — não expor no repositório
+PENDRIVE/.env
